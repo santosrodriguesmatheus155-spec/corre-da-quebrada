@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Corre da Quebrada</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101827;font-family:system-ui,Arial;touch-action:none;color:#fff}
+#wrap{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+canvas{width:100%;height:100%;display:block;touch-action:none}
+#hud{position:absolute;top:env(safe-area-inset-top,10px);left:0;right:0;padding:12px 14px;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;text-shadow:0 2px 4px #0009;font-weight:900}
+.pill{background:#101827aa;border:1px solid #ffffff44;border-radius:14px;padding:7px 11px;font-size:14px}
+#hint{position:absolute;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);left:50%;transform:translateX(-50%);white-space:nowrap;background:#101827aa;padding:8px 13px;border-radius:14px;font-size:12px;color:#fff;pointer-events:none}
+#overlay{position:absolute;inset:0;background:#07111dcc;display:flex;align-items:center;justify-content:center;padding:22px}
+.panel{width:min(390px,100%);background:linear-gradient(160deg,#253d59,#101a2a);border:1px solid #ffffff3b;border-radius:24px;padding:24px;text-align:center;box-shadow:0 20px 70px #0008}
+.panel h1{font-size:clamp(27px,8vw,40px);line-height:1;margin:0 0 8px;color:#ffcf42}
+.panel p{line-height:1.45;color:#e3edff;font-size:14px}
+button{border:0;border-radius:14px;background:#ffca3a;color:#332300;font-weight:1000;font-size:18px;padding:14px 26px;box-shadow:0 5px 0 #bd8120}
+.small{font-size:12px;color:#c4d3e7;margin-top:14px}
+</style></head>
+<body><div id="wrap">
+<canvas id="c" width="480" height="800"></canvas>
+<div id="hud"><div class="pill" id="score">🏁 0 m</div><div class="pill" id="coins">🪙 0</div></div>
+<div id="hint">DESLIZE ◀ ▶ para mudar de faixa • ▲ pular • ▼ abaixar</div>
+<div id="overlay"><div class="panel"><h1>CORRE DA<br>QUEBRADA</h1><p>Um corre infinito pelas ruas da cidade! Desvie dos obstáculos, pegue moedas e tente bater seu recorde.</p><button id="play">COMEÇAR A CORRER</button><div class="small">Jogo de navegador • feito para celular</div></div></div>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('c'),ctx=canvas.getContext('2d');
+const W=480,H=800;
+let running=false,over=false,frame=0,distance=0,coins=0,speed=5,spawn=0,objects=[],lane=1,playerY=0,jumpV=0,duck=0,scoreBest=0;
+const $=id=>document.getElementById(id);
+function reset(){frame=0;distance=0;coins=0;speed=5;spawn=0;objects=[];lane=1;playerY=0;jumpV=0;duck=0;over=false;updateHud()}
+function updateHud(){$('score').textContent='🏁 '+Math.floor(distance)+' m';$('coins').textContent='🪙 '+coins}
+function poly(points,color){ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);for(let i=1;i<points.length;i++)ctx.lineTo(points[i][0],points[i][1]);ctx.closePath();ctx.fill()}
+function rounded(x,y,w,h,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
+function project(z,l){let t=1-z;let y=145+Math.pow(t,1.65)*655;let center=240;let roadHalf=32+Math.pow(t,1.2)*220;let x=center+(l-1)*roadHalf*.62;let scale=.18+t*1.0;return {x,y,scale,roadHalf}}
+function drawScene(){
+ let sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#68c8ff');sky.addColorStop(.55,'#d4f0ff');sky.addColorStop(1,'#f9c27c');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+ // distant skyline and hills
+ poly([[0,315],[0,255],[35,255],[35,220],[68,220],[68,270],[105,270],[105,235],[143,235],[143,285],[185,285],[185,250],[230,250],[230,315]],'#8198a4');
+ poly([[250,315],[250,260],[285,260],[285,225],[325,225],[325,270],[360,270],[360,235],[400,235],[400,275],[445,275],[445,245],[480,245],[480,315]],'#718c9b');
+ // buildings at road sides
+ for(let side=0;side<2;side++){
+  for(let i=0;i<5;i++){let z=((i*.23+(frame*.003)%1)%1),t=1-z,y=155+Math.pow(t,1.65)*390;let s=.25+t*.8;let x=side===0?5+z*45:475-z*45;let w=(55+((i*13)%25))*s,h=(150+((i*31)%100))*s;
+   rounded(x-(side===0?0:w),y-h,w,h,3,i%2?'#e1a36e':'#d47e60');
+   ctx.fillStyle='#39556a';for(let wy=y-h+15*s;wy<y-8*s;wy+=25*s)for(let wx=x-(side===0?0:w)+8*s;wx<x-8*s;wx+=18*s)ctx.fillRect(wx,wy,7*s,10*s);
+  }
+ }
+ // road perspective
+ poly([[208,145],[272,145],[480,800],[0,800]],'#454b54');
+ poly([[214,145],[219,145],[120,800],[0,800]],'#626970');
+ poly([[261,145],[266,145],[480,800],[360,800]],'#626970');
+ // sidewalks
+ poly([[0,145],[208,145],[0,800]],'#bdad91');poly([[272,145],[480,145],[480,800]],'#bdad91');
+ // lane markers moving
+ for(let i=0;i<12;i++){let z=((i/12+(frame*.014)%1)%1),p=project(z,1);let h=4+p.scale*12;ctx.fillStyle='#f6e6ad';ctx.fillRect(239-h/2,p.y-h*1.6,h,h*3)}
+ // street lamps
+ for(let side=0;side<2;side++)for(let i=0;i<4;i++){let z=((i*.28+(frame*.004)%1)%1),p=project(z,side?2:0),x=p.x+(side?1:-1)*p.roadHalf*.75,s=p.scale;ctx.strokeStyle='#34434a';ctx.lineWidth=3*s;ctx.beginPath();ctx.moveTo(x,p.y);ctx.lineTo(x,p.y-100*s);ctx.lineTo(x+(side?-24:24)*s,p.y-100*s);ctx.stroke();rounded(x+(side?-31:15)*s,p.y-106*s,18*s,8*s,3,'#ffe6a1')}
+}
+function drawCoin(o){let p=project(o.z,o.l),r=10*p.scale;ctx.fillStyle='#ffc928';ctx.beginPath();ctx.ellipse(p.x,p.y-r*1.5,r*.72,r,0,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#e58b13';ctx.lineWidth=2*p.scale;ctx.stroke();ctx.fillStyle='#fff0a4';ctx.fillRect(p.x-r*.15,p.y-r*2.1,r*.3,r*1.2)}
+function drawObstacle(o){let p=project(o.z,o.l),s=p.scale,x=p.x,y=p.y;
+ if(o.type==='barrier'){rounded(x-23*s,y-38*s,46*s,38*s,5*s,'#ed5b3d');ctx.fillStyle='#ffe1b2';ctx.fillRect(x-23*s,y-28*s,46*s,7*s);ctx.fillRect(x-23*s,y-12*s,46*s,7*s);rounded(x-29*s,y-5*s,58*s,8*s,3*s,'#333b43')}
+ else if(o.type==='block'){rounded(x-24*s,y-58*s,48*s,58*s,5*s,'#3988b9');rounded(x-17*s,y-50*s,34*s,38*s,3*s,'#8ed8f2');}
+ else {rounded(x-28*s,y-78*s,56*s,78*s,6*s,'#c94842');ctx.fillStyle='#f6c15b';ctx.fillRect(x-23*s,y-70*s,46*s,8*s);ctx.fillRect(x-23*s,y-24*s,46*s,8*s)}
+}
+function drawPlayer(){
+ let x=240+(lane-1)*112,y=650-playerY;let h=duck>0?55:94,w=49;
+ // shadow
+ ctx.fillStyle='#202d36aa';ctx.beginPath();ctx.ellipse(x,747,35,9,0,0,7);ctx.fill();
+ // legs
+ if(duck<=0){rounded(x-18,y+59,14,29,5,'#243b5b');rounded(x+4,y+59,14,29,5,'#243b5b');rounded(x-22,y+81,23,10,5,'#f1e6d4');rounded(x+1,y+81,23,10,5,'#f1e6d4')}
+ else {rounded(x-22,y+35,22,17,7,'#243b5b');rounded(x+2,y+35,22,17,7,'#243b5b')}
+ // body hoodie
+ rounded(x-25,y+18,w,duck>0?30:48,12,'#e94f45');rounded(x-16,y+24,32,duck>0?18:30,7,'#f6b83f');
+ // head and hair
+ ctx.fillStyle='#a96842';ctx.beginPath();ctx.arc(x,y+8,22,0,Math.PI*2);ctx.fill();rounded(x-22,y-11,44,13,7,'#222b35');rounded(x-16,y-19,32,12,6,'#202832');
+ // face details
+ ctx.fillStyle='#fff';ctx.fillRect(x-10,y+5,5,5);ctx.fillRect(x+6,y+5,5,5);ctx.fillStyle='#222';ctx.fillRect(x-8,y+7,3,3);ctx.fillRect(x+8,y+7,3,3);
+ // backpack
+ rounded(x+18,y+27,14,29,6,'#2d8c78');
+}
+function spawnObject(){let l=Math.floor(Math.random()*3),r=Math.random();if(r<.43)objects.push({kind:'coin',l,z:0});else objects.push({kind:'obstacle',type:r<.64?'block':r<.83?'barrier':'sign',l,z:0})}
+function endGame(){running=false;over=true;$('overlay').style.display='flex';$('overlay').querySelector('h1').innerHTML='FIM DE CORRE!';$('overlay').querySelector('p').textContent=`Você correu ${Math.floor(distance)} metros e pegou ${coins} moedas. Bora tentar bater o recorde?`;$('play').textContent='JOGAR DE NOVO'}
+function update(){
+ if(!running)return;frame++;distance+=speed*.045;speed=Math.min(10,5+distance/500);spawn++;
+ if(spawn>Math.max(34,74-speed*4)){spawn=0;spawnObject()}
+ if(jumpV!==0||playerY>0){playerY+=jumpV;jumpV-=.72;if(playerY<=0){playerY=0;jumpV=0}}
+ if(duck>0)duck--;
+ for(let i=objects.length-1;i>=0;i--){let o=objects[i];o.z+=.0085*speed/5;
+  if(o.z>.82&&o.z<.99&&o.l===lane){
+   if(o.kind==='coin'){coins++;objects.splice(i,1);continue}
+   let safe=o.type==='block'?playerY>70:o.type==='barrier'?duck>0:playerY>95;
+   if(!safe){endGame();return}else{objects.splice(i,1);continue}
+  }
+  if(o.z>1.08)objects.splice(i,1)
+ }
+ updateHud()
+}
+function draw(){drawScene();objects.slice().sort((a,b)=>a.z-b.z).forEach(o=>o.kind==='coin'?drawCoin(o):drawObstacle(o));drawPlayer()}
+function loop(){update();draw();requestAnimationFrame(loop)}
+function move(dir){if(!running)return;lane=Math.max(0,Math.min(2,lane+dir))}
+function jump(){if(running&&playerY===0&&duck===0)jumpV=13}
+function slide(){if(running&&playerY===0)duck=36}
+let sx=0,sy=0;
+canvas.addEventListener('pointerdown',e=>{sx=e.clientX;sy=e.clientY});
+canvas.addEventListener('pointerup',e=>{let dx=e.clientX-sx,dy=e.clientY-sy;if(Math.abs(dx)>24||Math.abs(dy)>24){if(Math.abs(dx)>Math.abs(dy))move(dx>0?1:-1);else if(dy<0)jump();else slide()}});
+window.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='a')move(-1);if(e.key==='ArrowRight'||e.key==='d')move(1);if(e.key==='ArrowUp'||e.key===' ')jump();if(e.key==='ArrowDown')slide()});
+$('play').onclick=()=>{reset();running=true;$('overlay').style.display='none'};
+loop();
+})();
+</script></body></html>
